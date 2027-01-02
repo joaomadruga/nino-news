@@ -45,6 +45,7 @@ PAUSE = 1.5  # seconds between two messages: WhatsApp may swap messages sent tog
 NEWS_KEPT = timedelta(days=3)  # how late a held edition is still worth delivering
 MORE_A_DAY = 3  # extra editions: each one costs as much as the one of the day
 
+_SHOW = re.compile(r"\W*(eu )?(quero( ver)?|mostra|manda|sim|show( me)?|yes)( sim| please| por favor)?\W*", re.I)
 _ASKS_TASTE = re.compile(r"acompanh|tema|assunto|interess|curte|gosta|follow|subject|topic|into|like", re.I)
 
 
@@ -271,7 +272,10 @@ class Core:
         await self.whatsapp.mark_read(e.id)
         await self.memory.ensure(reader["id"])
         # whatever was held while the window was closed
-        await self.deliver_held(reader, straight=e.button == "news:show")
+        waiting = self.db.one("SELECT 1 FROM held WHERE reader=? AND kind='news'", reader["id"])
+        await self.deliver_held(reader)
+        if waiting and e.kind == "text" and _SHOW.fullmatch(e.text):  # the cards were the answer
+            return self.db.say(reader["id"], "reader", e.text)
         seal, e.text = leads.unseal(e.text)
         if seal or e.button == "hi:start" or (e.kind == "text" and not e.forwarded and not self._looks_forwarded(e.text)):
             if lead := leads.find(self.db, reader["phone"], seal):  # they already told the site what they want
@@ -382,8 +386,8 @@ class Core:
     def hold(self, reader: str, kind: str, data: dict) -> None:
         self.db.run("INSERT INTO held(reader,kind,data,at) VALUES(?,?,?,?)", reader, kind, json.dumps(data), iso(now()))
 
-    async def deliver_held(self, reader: dict, straight: bool = False) -> None:
-        """`straight`: they tapped "Quero ver", so the news go without a game before."""
+    async def deliver_held(self, reader: dict) -> None:
+        """The news go without a game before: a message already promised them."""
         held = self.db.all("SELECT * FROM held WHERE reader=? ORDER BY id", reader["id"])
         latest = max((g["id"] for g in held if g["kind"] == "news"), default=0)
         for g in held:
@@ -391,7 +395,7 @@ class Core:
             if g["kind"] == "followup":
                 await fact_check.report(self, reader, json.loads(g["data"])["id"])
             elif not stale and (g["kind"] != "news" or g["id"] == latest):  # only the latest edition, and old games no longer count
-                deliver = edition.send_game if g["kind"] != "news" else edition.send_news if straight else edition.present
+                deliver = edition.send_game if g["kind"] != "news" else edition.send_news
                 await deliver(self, reader, json.loads(g["data"])["id"])
             self.db.run("DELETE FROM held WHERE id=?", g["id"])
 

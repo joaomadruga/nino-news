@@ -513,20 +513,9 @@ async def send_news(n: "Core", reader: dict, id_: str) -> None:
     elif pending:
         if row["status"] == "held":
             return
-        if len(pending) == len(items) and await _tease(n, reader, items):
-            return _hold_news(n, reader["id"], id_)
-        try:
-            if n.cfg.template_news_url:
-                for x in pending:
-                    await n.whatsapp.template_link(phone, n.cfg.template_news_url, [x["headline"], x["summary"]], x["token"])
-                    stories.mark_item_sent(n.db, x["story"])
-            else:
-                return _hold_news(n, reader["id"], id_)
-        except httpx.HTTPStatusError as ex:
-            if not 400 <= ex.response.status_code < 500 or ex.response.status_code == 429:
-                raise
-            log.warning("news template refused (%s), holding undelivered stories", ex.response.status_code)
-            return _hold_news(n, reader["id"], id_)
+        if len(pending) == len(items):  # when part of them already went, the rest waits without another message
+            await _tease(n, reader, items)
+        return _hold_news(n, reader["id"], id_)
     listing = "\n\n".join(f"*{x['headline']}*\n{x['summary']}\n{tr('Source', 'Fonte')}: {x['outlet']}, {page(n, x)}" for x in items)
     with n.db.transaction():
         n.db.run("UPDATE editions SET status='sent' WHERE id=?", id_)
@@ -567,23 +556,28 @@ def reasons(items: list[dict], extra: bool, today: date) -> str:
     return "\n\n" + "\n".join(lines) if lines else ""
 
 
-async def _tease(n: "Core", reader: dict, items: list[dict]) -> bool:
-    """Outside the 24h window only an approved template goes out, and it has no pictures. So it tells the headlines and has a button: the tap is a message
-    from them, which opens the window for the cards. False when Meta did not approve it yet."""
+async def _tease(n: "Core", reader: dict, items: list[dict]) -> None:
+    """Outside the 24h window only an approved template goes out, and it has no pictures. So one message tells the headlines and asks for an answer,
+    which opens the window for the cards. Until Meta approves the one with the button, nino_news_url does it: the invitation goes in its text."""
     first, *others = [" ".join(x["headline"].split()) for x in items]
+    rest = tr(" and ", " e ").join([", ".join(others[:-1]), others[-1]] if len(others) > 1 else others)
     name = n.cfg.template_teaser and (n.cfg.template_teaser if others else f"{n.cfg.template_teaser}_one")
-    if not name or not await n.whatsapp.approved(name):
-        return False
-    rest = tr(" and ", " e ").join(others)
-    try:
-        await n.whatsapp.template_text(reader["phone"], name, [first, rest] if others else [first], "news:show")
-    except httpx.HTTPStatusError as ex:
-        if not 400 <= ex.response.status_code < 500 or ex.response.status_code == 429:
-            raise
-        log.warning("teaser refused (%s), using the other template", ex.response.status_code)
-        return False
-    n.db.say(reader["id"], "nino", (tr(*TEASER) if others else tr(*TEASER_ONE)).replace("{{1}}", first).replace("{{2}}", rest))
-    return True
+    with_button = bool(name) and await n.whatsapp.approved(name)
+    invite = (tr(f"Also: {rest}. ", f"E mais: {rest}. ") if others else "") + tr('Reply "show me" and I send the cards with pictures here.', "Responda “quero ver” e eu mando os cards com imagens aqui.")
+    text = " ".join(items[0]["summary"].split()) + " " + invite
+    for button in ([True] if with_button else []) + ([False] if n.cfg.template_news_url else []):
+        try:
+            if button:
+                await n.whatsapp.template_text(reader["phone"], name, [first, rest] if others else [first], "news:show")
+                said = (tr(*TEASER) if others else tr(*TEASER_ONE)).replace("{{1}}", first).replace("{{2}}", rest)
+            else:
+                await n.whatsapp.template_link(reader["phone"], n.cfg.template_news_url, [first, text], items[0]["token"])
+                said = f"*{first}*\n{text}"
+            return n.db.say(reader["id"], "nino", said)
+        except httpx.HTTPStatusError as ex:
+            if not 400 <= ex.response.status_code < 500 or ex.response.status_code == 429:
+                raise
+            log.warning("teaser refused (%s)", ex.response.status_code)
 
 
 def _card_text(x: dict) -> str:

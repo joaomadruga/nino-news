@@ -147,7 +147,7 @@ uv run nino create-templates --handle "4::…"  # also creates nino_spot_the_fak
 
 `--handle` is the sample image, obtained from [Meta's upload API](https://developers.facebook.com/docs/graph-api/guides/upload). You can also create `nino_spot_the_fake` in the dashboard: marketing category, a body without variables, and three cards, each with an image and one quick-reply button.
 
-`nino_teaser` is one message with the headlines and a "Quero ver" button: the tap opens the 24h window and brings the cards with pictures. It starts to be used on its own once Meta approves it; until then, each story goes in `nino_news_url`, without a picture. `--only nino_teaser` creates just those.
+`nino_teaser` is one message with the headlines and a "Quero ver" button: the tap opens the 24h window and brings the cards with pictures. It starts to be used on its own once Meta approves it; until then, `nino_news_url` does the same job, and the reader answers "quero ver" (any answer works) instead of tapping. `--only nino_teaser` creates just those.
 
 Set `SITE_URL` to the public HTTPS site before creating `nino_news_url`. Its URL button appends the story token to `SITE_URL/n/`.
 Once approved, fill in `TEMPLATE_FOLLOWUP`, `TEMPLATE_NEWS_URL`, `TEMPLATE_WELCOME` and `TEMPLATE_FAKE`.

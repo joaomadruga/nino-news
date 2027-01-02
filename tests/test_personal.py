@@ -177,7 +177,24 @@ async def test_after_a_day_of_silence_one_message_asks_and_the_tap_brings_the_ca
 
 async def test_until_meta_approves_it_the_old_template_goes(n, drain):
     await outside(n, drain, approved=False)
-    assert n.whatsapp.kinds() == ["template_link", "template_link"]
+    (kind, args, _), = n.whatsapp.sent  # one message, not one for each story
+    assert kind == "template_link" and args[:2] and "E mais: Polvos dão socos em peixes durante a caça. Responda “quero ver”" in args[1][1] and "\n" not in args[1][1]
+    assert args[2] == n.db.one("SELECT token FROM stories ORDER BY position")["token"]
+    n.whatsapp.sent.clear()
+    n.llm.requests.clear()
+    says(n, "Quero ver!")
+    await drain(n)
+    assert n.whatsapp.kinds() == ["carousel", "buttons"] and n.db.one("SELECT text FROM messages WHERE role='reader'")["text"] == "Quero ver!"
+
+
+async def test_any_answer_releases_the_cards_and_is_answered_too(n, drain):
+    await outside(n, drain, approved=False)
+    n.whatsapp.sent.clear()
+    m = ScriptedModel(seen=[], messages=iter([AIMessage("bom dia!")]))
+    n.llm.chat = lambda role, max_tokens=0: m
+    says(n, "bom dia")
+    await drain(n)
+    assert n.whatsapp.kinds()[0] == "carousel" and n.whatsapp.sent[-1][1][0] == "bom dia!"
 
 
 async def test_a_late_tap_brings_only_the_latest_edition(n, drain):
